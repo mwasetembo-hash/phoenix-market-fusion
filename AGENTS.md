@@ -28,3 +28,8 @@ use the editor.
   own key and store it in Secrets.
 - **Secrets.** Lovable manages them. Do not put secret values in the repo.
 <!-- LOVABLE:END -->
+
+## Market platform
+- Keep the combined platform on TanStack Start, preserving its source routes and server-only provider adapters; this avoids incompatible router and UI stacks from the other repositories.
+- The optional three.js market chart uses the `3d-game` skill; read it before changing its rendering or performance because GPU failures differ from ordinary UI errors.
+- Keep practice ticket calculation in plain tested TypeScript, and never call a real-money broker; this preserves the user’s analysis-only boundary.
