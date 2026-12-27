@@ -6,3 +6,8 @@
 - [ ] Check desktop and mobile layouts and run source calculation tests.
 - [ ] Licensed forex, metals, indices and equity feeds wait for provider credentials.
 - [ ] Exact video match waits for complete reference frames if Facebook hides content.
+- [ ] Match uploaded dark intraday flow, light sector streams and bubble-map screens.
+- [ ] Add index contribution screen from the uploaded mobile reference.
+- [ ] Set up supplied market providers through secure connections, not pasted credentials.
+- [ ] Add Massive options historical access with honest end-of-day labeling; S3 access waits for a connection.
+- [ ] Complete freecurrencyapi approval-link setup and verify reference rates.
