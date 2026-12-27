@@ -16,7 +16,58 @@ async function getJson(url: string, headers?: Record<string, string>): Promise<u
 const record = (v: unknown): Record<string, unknown> => (v && typeof v === "object" ? (v as Record<string, unknown>) : {});
 const num = (v: unknown): number => (typeof v === "number" ? v : typeof v === "string" ? Number(v) : NaN);
 
+async function connectedJson(connector: string, secret: string, path: string): Promise<unknown> {
+  const key = env(secret);
+  if (!key) throw new Error("Provider is not connected.");
+  return getJson(`https://connector-gateway.lovable.dev/${connector}${path}`, { Authorization: `Bearer ${env("LOVABLE_API_KEY")}`, "X-Connection-Api-Key": key });
+}
+
+function candleRows(raw: unknown): Bar[] {
+  return (Array.isArray(raw) ? raw : []).map(v => { const x=record(v); return { t:String(x["datetime"] ?? x["date"] ?? ""), o:num(x["open"]), h:num(x["high"]), l:num(x["low"]), c:num(x["close"]), v:num(x["volume"]) || 0 }; }).filter(b => [b.o,b.h,b.l,b.c].every(Number.isFinite)).sort((a,b) => a.t.localeCompare(b.t)).slice(-160);
+}
+
+const FMP_ALIASES: Record<string,string> = { US30:"^DJI", NAS100:"^NDX", SPX500:"^GSPC", GER40:"^GDAXI", UK100:"^FTSE", FRA40:"^FCHI", JPN225:"^N225", HK50:"^HSI", SENSEX:"^BSESN", NIFTY50:"^NSEI", BANKNIFTY:"^NSEBANK", "XAU/USD":"XAUUSD", "XAG/USD":"XAGUSD" };
+
+async function fmpCandles(symbol: string, interval: Interval): Promise<CandleResult> {
+  if (!env("UDC_FINANCIAL_MODELING_PREP_API_KEY")) return {ok:false,error:"Financial Modeling Prep is not connected."};
+  const s=FMP_ALIASES[symbol] ?? symbol.replaceAll("/","");
+  const frames: Partial<Record<Interval,string>> = {"1min":"1min","5min":"5min","15min":"15min","30min":"30min","1h":"1hour","4h":"4hour"};
+  try {
+    const frame=frames[interval];
+    const raw=await connectedJson("udc_financial_modeling_prep","UDC_FINANCIAL_MODELING_PREP_API_KEY",`/stable/${frame ? `historical-chart/${frame}` : "historical-price-eod/full"}?symbol=${encodeURIComponent(s)}`);
+    const bars=candleRows(raw);
+    return bars.length ? {ok:true,bars,source:`Financial Modeling Prep · ${frame ?? "daily"} · plan delay applies`} : {ok:false,error:"No candles returned for this symbol. Check provider coverage and plan."};
+  } catch {return {ok:false,error:"Financial Modeling Prep could not return candles. Check your plan and connection."};}
+}
+
+export type MarketQuote = {symbol:string;price:number;change:number;timestamp:number;source:string};
+export async function fetchConnectedQuotes(symbols: string[]): Promise<{quotes:MarketQuote[];error?:string}> {
+  if (!env("UDC_FINANCIAL_MODELING_PREP_API_KEY")) return {quotes:[],error:"Connect Financial Modeling Prep for market quote snapshots."};
+  const quotes:MarketQuote[]=[];
+  for(let i=0;i<symbols.length;i+=4) {
+    const batch=await Promise.all(symbols.slice(i,i+4).map(async symbol => {
+      try {
+        const s=FMP_ALIASES[symbol] ?? symbol.replaceAll("/","");
+        const raw=await connectedJson("udc_financial_modeling_prep","UDC_FINANCIAL_MODELING_PREP_API_KEY",`/stable/quote?symbol=${encodeURIComponent(s)}`);
+        const x=record(Array.isArray(raw) ? raw[0] : raw);
+        const price=num(x["price"]); if(!Number.isFinite(price)||price<=0)return null;
+        return {symbol,price,change:num(x["changePercentage"])||0,timestamp:num(x["timestamp"])||0,source:"Financial Modeling Prep"};
+      } catch {return null;}
+    }));
+    quotes.push(...batch.filter((x):x is MarketQuote => x!==null));
+  }
+  return quotes.length ? {quotes} : {quotes:[],error:"No quote snapshots returned. Check symbol coverage and provider plan."};
+}
+
 async function twelveData(symbol: string, interval: Interval): Promise<CandleResult> {
+  if (env("UDC_TWELVE_DATA_API_KEY")) {
+    try {
+      const q=new URLSearchParams({symbol,interval,outputsize:"160",timezone:"UTC",order:"ASC"});
+      const data=record(await connectedJson("udc_twelve_data","UDC_TWELVE_DATA_API_KEY",`/time_series?${q}`));
+      const bars=candleRows(data["values"]);
+      if(bars.length)return {ok:true,bars,source:"Twelve Data · UTC candles · plan delay applies"};
+    } catch { /* Compatible source key fallback remains available. */ }
+  }
   const keys = [env("TWELVEDATA_API_KEY"), env("TWELVEDATA_API_KEY_2")].filter(Boolean);
   let error = "Twelve Data is not connected yet.";
   for (const key of keys) {
@@ -63,7 +114,10 @@ export async function alphaVantageDaily(symbol: string): Promise<CandleResult> {
 export async function fetchCandles(symbol: string, interval: Interval): Promise<CandleResult> {
   if (PUBLIC_CRYPTO.includes(symbol)) return krakenCandles(symbol, interval);
   const primary = await twelveData(symbol, interval);
-  if (primary.ok || interval !== "1day") return primary;
+  if (primary.ok) return primary;
+  const fmp = await fmpCandles(symbol, interval);
+  if (fmp.ok) return fmp;
+  if (interval !== "1day") return primary;
   const backup = await alphaVantageDaily(symbol);
   return backup.ok ? backup : primary;
 }

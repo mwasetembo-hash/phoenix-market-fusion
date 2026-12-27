@@ -13,6 +13,7 @@ export const workspaceSearch = z.object({
   sort: z.string().default("score").catch("score"),
   chart: z.string().default("candles").catch("candles"),
   category: z.string().default("all").catch("all"),
+  layout: z.string().default("dark").catch("dark"),
 });
 
 export const providerQuery = queryOptions({ queryKey: ["providers"], queryFn: () => getProviderStatus(), staleTime: 30_000 });
